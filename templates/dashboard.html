@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent Monitor</title>
+<style>
+  :root {
+    --bg: #0d1117; --card: #161b22; --border: #30363d;
+    --text: #e6edf3; --muted: #8b949e;
+    --green: #3fb950; --yellow: #d29922; --grey: #484f58; --red: #f85149;
+    --blue: #58a6ff; --orange: #d18616; --purple: #bc8cff;
+    --green-bg: #0d2818; --yellow-bg: #2d2000; --grey-bg: #1c1f24;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: 'Segoe UI', system-ui, sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; }
+
+  /* Header */
+  header {
+    padding: 14px 20px; border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  header h1 { font-size: 18px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+  header .meta { font-size: 12px; color: var(--muted); }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; }
+  .dot.live { background: var(--green); animation: pulse 2s infinite; }
+  @keyframes pulse { 0%,100% { opacity:1; } 50% { opacity:.4; } }
+
+  /* Two-panel layout */
+  .layout { display: grid; grid-template-columns: 320px 1fr; min-height: calc(100vh - 52px); }
+
+  /* LEFT: Tasks */
+  .task-panel {
+    border-right: 1px solid var(--border); padding: 16px;
+    overflow-y: auto; max-height: calc(100vh - 52px);
+  }
+  .task-group { margin-bottom: 16px; }
+  .task-group-header {
+    font-size: 11px; text-transform: uppercase; letter-spacing: .5px;
+    color: var(--muted); margin-bottom: 6px; display: flex; justify-content: space-between;
+  }
+  .task-group-count { color: var(--border); }
+
+  .task-item {
+    padding: 8px 10px; border-radius: 6px; margin-bottom: 3px;
+    background: var(--card); border: 1px solid transparent;
+    font-size: 12px; cursor: default; transition: border-color .2s;
+  }
+  .task-item:hover { border-color: var(--border); }
+  .task-item.linked { border-left: 2px solid var(--green); cursor: pointer; }
+  .task-item.linked:hover { border-color: var(--green); }
+
+  .task-name { font-weight: 500; color: var(--text); margin-bottom: 2px; display: flex; align-items: center; gap: 6px; }
+  .task-meta { color: var(--muted); font-size: 11px; display: flex; gap: 8px; flex-wrap: wrap; }
+  .task-jira { color: var(--blue); }
+  .task-agent-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--green); animation: pulse 1.5s infinite; display: inline-block; }
+  .task-desc { color: var(--muted); font-size: 11px; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  .task-status {
+    font-size: 10px; padding: 1px 5px; border-radius: 3px; font-weight: 500; white-space: nowrap;
+  }
+  .task-status.progress { background: rgba(63,185,80,.15); color: var(--green); }
+  .task-status.todo { background: rgba(88,166,255,.1); color: var(--blue); }
+  .task-status.blocked { background: rgba(248,81,73,.1); color: var(--red); }
+  .task-status.done { background: rgba(72,79,88,.2); color: var(--muted); }
+  .task-status.ongoing { background: rgba(188,140,255,.1); color: var(--purple); }
+
+  /* Collapsed sections */
+  .task-group.collapsed .task-item { display: none; }
+  .task-group-header { cursor: pointer; user-select: none; }
+  .task-group-header:hover { color: var(--text); }
+  .task-group-header::before { content: '▾ '; font-size: 10px; }
+  .task-group.collapsed .task-group-header::before { content: '▸ '; }
+
+  /* RIGHT: Agents */
+  .agent-panel {
+    padding: 16px; overflow-y: auto; max-height: calc(100vh - 52px);
+  }
+  .agent-grid {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+    gap: 12px;
+  }
+
+  .card {
+    background: var(--card); border: 1px solid var(--border);
+    border-radius: 10px; padding: 16px; position: relative;
+    transition: border-color .2s;
+  }
+  .card:hover { border-color: #484f58; }
+  .card.working { border-left: 3px solid var(--green); background: var(--green-bg); }
+  .card.waiting { border-left: 3px solid var(--yellow); background: var(--yellow-bg); }
+  .card.done, .card.stale, .card.idle { border-left: 3px solid var(--grey); background: var(--grey-bg); }
+
+  .card-header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 8px; }
+  .card-name { font-size: 15px; font-weight: 600; }
+  .card-badges { display: flex; gap: 4px; align-items: center; }
+
+  .badge {
+    font-size: 10px; font-weight: 600; text-transform: uppercase;
+    padding: 2px 7px; border-radius: 10px; letter-spacing: .3px;
+  }
+  .badge.working { background: var(--green); color: #000; }
+  .badge.waiting { background: var(--yellow); color: #000; }
+  .badge.done { background: var(--grey); color: var(--text); }
+  .badge.stale { background: var(--grey); color: var(--muted); }
+  .badge.idle { background: var(--grey); color: var(--muted); }
+
+  .badge.mode-plan { background: rgba(88,166,255,.15); color: var(--blue); }
+  .badge.mode-auto-edit { background: rgba(209,134,22,.15); color: var(--orange); }
+  .badge.mode-yolo { background: rgba(248,81,73,.15); color: var(--red); }
+
+  .card-activity { font-size: 12px; color: var(--text); margin-bottom: 8px; min-height: 18px; }
+  .card-tool { font-size: 11px; color: var(--muted); margin-bottom: 8px; font-family: 'Consolas', monospace; }
+  .card-footer {
+    font-size: 11px; color: var(--muted);
+    display: flex; justify-content: space-between; align-items: center;
+  }
+
+  .btn { background: none; border: 1px solid var(--border); color: var(--muted); padding: 3px 8px; border-radius: 5px; cursor: pointer; font-size: 11px; font-family: inherit; }
+  .btn:hover { border-color: var(--text); color: var(--text); }
+  .btn-dismiss:hover { border-color: var(--red); color: var(--red); }
+  .btn-focus:hover { border-color: var(--blue); color: var(--blue); }
+  .card-actions { display: flex; gap: 4px; }
+
+  /* Empty / toast */
+  .empty { text-align: center; padding: 60px 20px; color: var(--muted); }
+  .empty h2 { font-size: 16px; margin-bottom: 6px; color: var(--text); }
+
+  .toast-area { position: fixed; top: 12px; right: 12px; z-index: 100; display: flex; flex-direction: column; gap: 6px; }
+  .toast {
+    background: var(--card); border: 1px solid var(--yellow); border-radius: 6px;
+    padding: 10px 14px; font-size: 12px; animation: slideIn .3s ease;
+    max-width: 300px; cursor: pointer;
+  }
+  .toast:hover { opacity: .7; }
+  @keyframes slideIn { from { transform: translateX(100%); opacity:0; } to { transform: translateX(0); opacity:1; } }
+
+  /* Responsive */
+  @media (max-width: 800px) {
+    .layout { grid-template-columns: 1fr; }
+    .task-panel { border-right: none; border-bottom: 1px solid var(--border); max-height: 40vh; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <h1><span class="dot live"></span> Agent Monitor</h1>
+  <div class="meta" id="meta">Loading...</div>
+</header>
+
+<div class="toast-area" id="toasts"></div>
+
+<div class="layout">
+  <div class="task-panel" id="taskPanel">
+    <div class="empty"><p>Loading tasks...</p></div>
+  </div>
+  <div class="agent-panel" id="agentPanel">
+    <div class="empty"><p>Loading agents...</p></div>
+  </div>
+</div>
+
+<script>
+const POLL_MS = 3000;
+let prevSessions = {};
+let collapsedGroups = new Set(['done']);  // done collapsed by default
+
+function esc(s) { const d = document.createElement('div'); d.textContent = s; return d.innerHTML; }
+
+function timeAgo(seconds) {
+  if (seconds < 60) return seconds + 's';
+  if (seconds < 3600) return Math.floor(seconds/60) + 'm';
+  return Math.floor(seconds/3600) + 'h ' + (Math.floor(seconds/60)%60) + 'm';
+}
+
+function showToast(msg) {
+  const area = document.getElementById('toasts');
+  const el = document.createElement('div');
+  el.className = 'toast';
+  el.textContent = msg;
+  el.onclick = () => el.remove();
+  area.appendChild(el);
+  setTimeout(() => el.remove(), 8000);
+}
+
+// ---- Tasks ----
+function taskStatusClass(status) {
+  if (!status) return '';
+  const s = status.toUpperCase();
+  if (s.includes('PROGRESS') || s === 'DO POPRAWY') return 'progress';
+  if (s === 'TODO') return 'todo';
+  if (s === 'BLOCKED') return 'blocked';
+  if (s === 'DONE') return 'done';
+  if (s === 'ONGOING') return 'ongoing';
+  return '';
+}
+
+function renderTasks(tasks) {
+  const panel = document.getElementById('taskPanel');
+  if (!tasks.length) {
+    panel.innerHTML = '<div class="empty"><p>Brak WEEKLY.md</p></div>';
+    return;
+  }
+
+  // Group by section
+  const groups = {active: [], todo: [], blocked: [], ongoing: [], done: []};
+  for (const t of tasks) {
+    const sec = t.section || 'todo';
+    if (groups[sec]) groups[sec].push(t);
+  }
+
+  const labels = {active: 'Aktywne', todo: 'Do zrobienia', blocked: 'Blocked', ongoing: 'Ongoing', done: 'Done'};
+  let html = '';
+
+  for (const [key, label] of Object.entries(labels)) {
+    const items = groups[key];
+    if (!items || !items.length) continue;
+    const collapsed = collapsedGroups.has(key) ? ' collapsed' : '';
+    html += `<div class="task-group${collapsed}" data-group="${key}">`;
+    html += `<div class="task-group-header" onclick="toggleGroup('${key}')">
+      ${label} <span class="task-group-count">${items.length}</span></div>`;
+    for (const t of items) {
+      const linked = t.agent_session_id ? ' linked' : '';
+      const onclick = t.agent_session_id ? ` onclick="highlightAgent('${t.agent_session_id}')"` : '';
+      html += `<div class="task-item${linked}"${onclick}>`;
+      html += `<div class="task-name">`;
+      if (t.agent_session_id) html += `<span class="task-agent-dot"></span>`;
+      html += `${esc(t.name)} `;
+      html += `<span class="task-status ${taskStatusClass(t.status)}">${esc(t.status)}</span>`;
+      html += `</div>`;
+      const metaParts = [];
+      if (t.jira) metaParts.push(`<span class="task-jira">${esc(t.jira)}</span>`);
+      if (t.folder) metaParts.push(esc(t.folder));
+      if (metaParts.length) html += `<div class="task-meta">${metaParts.join(' · ')}</div>`;
+      if (t.description && t.section !== 'done') html += `<div class="task-desc">${esc(t.description)}</div>`;
+      html += `</div>`;
+    }
+    html += `</div>`;
+  }
+  panel.innerHTML = html;
+}
+
+function toggleGroup(key) {
+  if (collapsedGroups.has(key)) collapsedGroups.delete(key);
+  else collapsedGroups.add(key);
+  // Re-render from last data
+  if (window._lastTasks) renderTasks(window._lastTasks);
+}
+
+function highlightAgent(sid) {
+  const card = document.querySelector(`.card[data-sid="${sid}"]`);
+  if (card) {
+    card.scrollIntoView({behavior: 'smooth', block: 'center'});
+    card.style.outline = '2px solid var(--blue)';
+    setTimeout(() => { card.style.outline = ''; }, 2000);
+  }
+}
+
+// ---- Agents ----
+function modeLabel(mode) {
+  if (mode === 'plan') return '<span class="badge mode-plan">plan</span>';
+  if (mode === 'acceptEdits') return '<span class="badge mode-auto-edit">auto-edit</span>';
+  if (mode === 'bypassPermissions' || mode === 'dontAsk') return '<span class="badge mode-yolo">yolo</span>';
+  return '';
+}
+
+function renderSessions(sessions) {
+  const panel = document.getElementById('agentPanel');
+
+  if (!sessions.length) {
+    panel.innerHTML = `<div class="empty">
+      <h2>Brak aktywnych agentów</h2>
+      <p>Uruchom sesję Claude Code z hookami agent-monitor.</p>
+    </div>`;
+    return;
+  }
+
+  let html = '<div class="agent-grid">';
+  for (const s of sessions) {
+    const st = s.status || 'stale';
+    const name = s.name || s.session_id || 'Agent';
+    const activity = s.activity || '';
+    const toolDetail = s.tool_detail || '';
+    const age = timeAgo(s.age_seconds || 0);
+    const dur = timeAgo(s.duration_seconds || 0);
+    const sid = (s.session_id || '').replace(/[^a-zA-Z0-9_-]/g, '');
+    const mode = s.permission_mode || '';
+
+    html += `<div class="card ${st}" data-sid="${sid}">`;
+    html += `<div class="card-header">`;
+    html += `<span class="card-name">${esc(name)}</span>`;
+    html += `<div class="card-badges">${modeLabel(mode)}<span class="badge ${st}">${st}</span></div>`;
+    html += `</div>`;
+
+    if (activity) html += `<div class="card-activity">${esc(activity)}</div>`;
+    if (toolDetail && s.tool_name) {
+      html += `<div class="card-tool">${esc(s.tool_name)}: ${esc(toolDetail)}</div>`;
+    }
+
+    html += `<div class="card-footer">`;
+    html += `<span>${dur} total · ${age} ago</span>`;
+    html += `<div class="card-actions">`;
+    html += `<button class="btn btn-focus" onclick="focusTerminal('${sid}')">Terminal</button>`;
+    if (st === 'done' || st === 'stale') {
+      html += `<button class="btn btn-dismiss" onclick="dismiss('${sid}')">Usuń</button>`;
+    }
+    html += `</div></div></div>`;
+  }
+  html += '</div>';
+  panel.innerHTML = html;
+}
+
+// ---- Actions ----
+async function focusTerminal(sid) {
+  await fetch('/api/focus-terminal', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({session_id: sid})});
+}
+
+async function dismiss(sid) {
+  await fetch('/api/dismiss/' + sid, {method: 'POST'});
+  poll();
+}
+
+// ---- Polling ----
+function checkNotifications(sessions) {
+  for (const s of sessions) {
+    const prev = prevSessions[s.session_id];
+    if (prev && prev !== s.status) {
+      if (s.status === 'waiting') showToast('⏸ ' + (s.name || 'Agent') + ' czeka na input');
+      if (s.status === 'done') showToast('✓ ' + (s.name || 'Agent') + ' skończył');
+    }
+  }
+  prevSessions = {};
+  for (const s of sessions) prevSessions[s.session_id] = s.status;
+}
+
+async function poll() {
+  try {
+    const [sessRes, taskRes] = await Promise.all([
+      fetch('/api/sessions'),
+      fetch('/api/tasks'),
+    ]);
+    const sessions = await sessRes.json();
+    const tasks = await taskRes.json();
+
+    checkNotifications(sessions);
+    renderSessions(sessions);
+
+    window._lastTasks = tasks;
+    renderTasks(tasks);
+
+    const active = sessions.filter(s => s.status === 'working' || s.status === 'waiting').length;
+    document.getElementById('meta').textContent =
+      `${active} active · ${sessions.length} sesji · ${tasks.length} tasków`;
+  } catch (e) {
+    document.getElementById('meta').textContent = 'Connection error';
+  }
+}
+
+poll();
+setInterval(poll, POLL_MS);
+</script>
+
+</body>
+</html>
